@@ -1,0 +1,127 @@
+# ═══════════════════════════════════════════════════════════════════
+# Kronos Phase 2 — Data Infrastructure Docker Compose
+#
+# Services:
+#   clickhouse      — ClickHouse for tick/instrument/corporate_actions storage
+#   timescaledb     — PostgreSQL 16 + TimescaleDB for strategy/execution/bi-temporal
+#   redis           — Session cache, feature store, pub/sub
+#   kronos_ingestor — Python tick ingestor reading from SPSC shared memory
+#
+# All credentials via environment variables. No hardcoded passwords.
+# All data volumes named and persistent.
+# Health checks on every service.
+# ═══════════════════════════════════════════════════════════════════
+
+services:
+
+  # ─── ClickHouse ───────────────────────────────────────────────
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.3-alpine
+    container_name: kronos_clickhouse
+    ports:
+      - "${KRONOS_CH_HTTP_PORT:-8123}:8123"     # HTTP interface
+      - "${KRONOS_CH_NATIVE_PORT:-9000}:9000"   # Native protocol
+    environment:
+      CLICKHOUSE_DB: "${KRONOS_CH_DATABASE:-kronos}"
+      CLICKHOUSE_USER: "${KRONOS_CH_USER:-default}"
+      CLICKHOUSE_PASSWORD: "${KRONOS_CH_PASSWORD:?KRONOS_CH_PASSWORD is not set}"
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - kronos_clickhouse_data:/var/lib/clickhouse
+      - kronos_clickhouse_logs:/var/log/clickhouse-server
+      - ../../data/schema/clickhouse:/docker-entrypoint-initdb.d:ro
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  # ─── TimescaleDB (PostgreSQL 16) ─────────────────────────────
+  timescaledb:
+    image: timescale/timescaledb:latest-pg16
+    container_name: kronos_timescaledb
+    ports:
+      - "${KRONOS_PG_PORT:-5433}:5432"
+    environment:
+      POSTGRES_DB: "${KRONOS_PG_DATABASE:-kronos}"
+      POSTGRES_USER: "${KRONOS_PG_USER:-kronos}"
+      POSTGRES_PASSWORD: "${KRONOS_PG_PASSWORD:?KRONOS_PG_PASSWORD is not set}"
+    volumes:
+      - kronos_timescaledb_data:/var/lib/postgresql/data
+      - ../../data/schema/timescaledb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${KRONOS_PG_USER:-kronos} -d ${KRONOS_PG_DATABASE:-kronos}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  # ─── Redis ───────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: kronos_redis
+    ports:
+      - "${KRONOS_REDIS_PORT:-6379}:6379"
+    command: >
+      redis-server
+        --requirepass "${KRONOS_REDIS_PASSWORD:?KRONOS_REDIS_PASSWORD is not set}"
+        --maxmemory 512mb
+        --maxmemory-policy allkeys-lru
+        --appendonly yes
+    volumes:
+      - kronos_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${KRONOS_REDIS_PASSWORD:?KRONOS_REDIS_PASSWORD is not set}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  # ─── Kronos Tick Ingestor ────────────────────────────────────
+  kronos_ingestor:
+    build:
+      context: ../..
+      dockerfile: infra/docker/Dockerfile.ingestor
+    container_name: kronos_ingestor
+    environment:
+      KRONOS_SHM_NAME: "${KRONOS_SHM_NAME:-kronos_tick_ring}"
+      KRONOS_RING_CAPACITY: "${KRONOS_RING_CAPACITY:-1048576}"
+      KRONOS_CH_HOST: "clickhouse"
+      KRONOS_CH_PORT: "9000"
+      KRONOS_CH_DATABASE: "${KRONOS_CH_DATABASE:-kronos}"
+      KRONOS_CH_USER: "${KRONOS_CH_USER:-default}"
+      KRONOS_CH_PASSWORD: "${KRONOS_CH_PASSWORD:?KRONOS_CH_PASSWORD is not set}"
+      KRONOS_BATCH_SIZE: "${KRONOS_BATCH_SIZE:-10000}"
+      KRONOS_FLUSH_INTERVAL_S: "${KRONOS_FLUSH_INTERVAL_S:-0.1}"
+      KRONOS_ENV: "development"
+    volumes:
+      - /dev/shm:/dev/shm    # Shared memory for SPSC ring buffer
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import data.ingestion.tick_ingestor"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+
+# ─── Named Volumes ──────────────────────────────────────────────
+volumes:
+  kronos_clickhouse_data:
+    name: kronos_clickhouse_data
+  kronos_clickhouse_logs:
+    name: kronos_clickhouse_logs
+  kronos_timescaledb_data:
+    name: kronos_timescaledb_data
+  kronos_redis_data:
+    name: kronos_redis_data

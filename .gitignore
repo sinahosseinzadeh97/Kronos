@@ -1,0 +1,46 @@
+# Build artifacts
+build/
+cmake-build-*/
+*.o
+*.a
+*.so
+*.dylib
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+*.egg-info/
+dist/
+.pytest_cache/
+# Cython generated C/C++ sources (regenerated at build time)
+*.c
+*.cpp.bak
+
+# IDE
+.vscode/
+.idea/
+.cache/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# FlatBuffers generated code
+*_generated.h
+*_generated.py
+
+# Secrets — never commit
+.env
+**/.env
+
+# Data (never commit market data)
+data/raw/
+data/cache/
+*.parquet
+*.h5
+*.hdf5

@@ -1,0 +1,44 @@
+// fills.fbs — Trade fill contracts: execution reports, queue position estimates.
+//
+// ALL prices are int64 (price × 10^8). No float/double anywhere.
+// ALL timestamps are uint64 nanoseconds since Unix epoch.
+
+include "common.fbs";
+
+namespace kronos.schema.fills;
+
+file_identifier "FILL";
+
+/// Execution report for a filled (or partially filled) order.
+table Fill {
+    schema_version:     uint16 = 1;
+    fill_id:            uint64;       // Unique fill identifier
+    order_id:           uint64;       // Internal order ID
+    exchange_order_id:  string;       // Exchange-assigned order ID
+    instrument:         kronos.schema.InstrumentId;
+    side:               kronos.schema.Side;
+    fill_price:         int64;        // Execution price (price × 10^8)
+    fill_quantity:      int64;        // Executed quantity (quantity × 10^8)
+    remaining_quantity: int64;        // Remaining order quantity (quantity × 10^8)
+    commission:         int64;        // Commission charged (currency × 10^8)
+    is_maker:           bool;         // True if this fill was a maker (passive) fill
+    timestamp_ns:       uint64;       // Exchange fill timestamp, nanos since epoch
+    receive_ns:         uint64;       // Local receive timestamp, nanos since epoch
+    strategy_id:        uint32;       // Owning strategy identifier
+}
+
+/// Estimated queue position for a resting limit order.
+table QueuePositionEstimate {
+    schema_version:     uint16 = 1;
+    order_id:           uint64;       // Internal order ID
+    instrument:         kronos.schema.InstrumentId;
+    side:               kronos.schema.Side;
+    price:              int64;        // Resting price level (price × 10^8)
+    estimated_ahead:    int64;        // Estimated quantity ahead in queue (qty × 10^8)
+    total_level_size:   int64;        // Total quantity at this price level (qty × 10^8)
+    timestamp_ns:       uint64;       // Estimation timestamp, nanos since epoch
+    confidence_bps:     int32;        // Confidence in basis points (0-10000)
+    _padding:           int32;        // Alignment padding
+}
+
+root_type Fill;

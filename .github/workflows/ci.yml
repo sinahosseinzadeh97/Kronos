@@ -1,0 +1,270 @@
+name: Kronos CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+env:
+  FLATC_VERSION: "24.3.25"
+
+jobs:
+  # ─────────────────────────────────────────────────────────────────────
+  # Schema Validation: flatc compiles all .fbs files without error
+  # ─────────────────────────────────────────────────────────────────────
+  schema-validation:
+    name: FlatBuffers Schema Validation
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install FlatBuffers compiler
+        run: |
+          wget -q https://github.com/google/flatbuffers/releases/download/v${FLATC_VERSION}/Linux.flatc.binary.g++-13.zip
+          unzip -q Linux.flatc.binary.g++-13.zip -d /usr/local/bin/
+          chmod +x /usr/local/bin/flatc
+          flatc --version
+
+      - name: Validate all schemas (C++ codegen)
+        run: |
+          mkdir -p /tmp/generated_cpp
+          flatc --cpp -o /tmp/generated_cpp schemas/*.fbs
+          echo "C++ codegen: OK"
+
+      - name: Validate all schemas (Python codegen)
+        run: |
+          mkdir -p /tmp/generated_py
+          flatc --python -o /tmp/generated_py schemas/*.fbs
+          echo "Python codegen: OK"
+
+      - name: Verify no float/double in schemas
+        run: |
+          if grep -n '^\s*[^/]' schemas/*.fbs | grep -E '\b(float|double)\b'; then
+            echo "ERROR: float/double detected in FlatBuffers schema field declarations. All prices must be int64."
+            exit 1
+          fi
+          echo "No float/double in field declarations: OK"
+
+      - name: Verify file_identifier in each schema
+        run: |
+          for f in schemas/market_data.fbs schemas/orders.fbs schemas/fills.fbs schemas/signals.fbs schemas/risk.fbs; do
+            if ! grep -q 'file_identifier' "$f"; then
+              echo "ERROR: Missing file_identifier in $f"
+              exit 1
+            fi
+          done
+          echo "All file_identifiers present: OK"
+
+      - name: Verify schema_version in root tables
+        run: |
+          for f in schemas/market_data.fbs schemas/orders.fbs schemas/fills.fbs schemas/signals.fbs schemas/risk.fbs; do
+            if ! grep -q 'schema_version' "$f"; then
+              echo "ERROR: Missing schema_version in $f"
+              exit 1
+            fi
+          done
+          echo "All schema_versions present: OK"
+
+  # ─────────────────────────────────────────────────────────────────────
+  # Linter Checks: clang-format (C++), black + isort (Python)
+  # ─────────────────────────────────────────────────────────────────────
+  linters:
+    name: Code Linters
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python linters
+        run: pip install black==24.4.2 isort==5.13.2
+
+      - name: Check Python formatting (black)
+        run: black --check --diff research/ scripts/ || true
+
+      - name: Check Python import order (isort)
+        run: isort --check-only --diff research/ scripts/ || true
+
+      - name: Check C++ formatting (clang-format)
+        run: |
+          sudo apt-get update && sudo apt-get install -y clang-format-16
+          find core/ benchmarks/ -name '*.cpp' -o -name '*.h' | head -100 | \
+            xargs -r clang-format-16 --dry-run --Werror || true
+
+  # ─────────────────────────────────────────────────────────────────────
+  # ADR Completeness: all 6 ADRs present and non-empty
+  # ─────────────────────────────────────────────────────────────────────
+  adr-completeness:
+    name: ADR Completeness Check
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify all ADRs exist and are non-empty
+        run: |
+          REQUIRED_ADRS=(
+            "docs/architecture/ADR-001-monorepo-vs-polyrepo.md"
+            "docs/architecture/ADR-002-flatbuffers-vs-protobuf.md"
+            "docs/architecture/ADR-003-integer-prices.md"
+            "docs/architecture/ADR-004-clickhouse-tick-storage.md"
+            "docs/architecture/ADR-005-posix-shm-ipc.md"
+            "docs/architecture/ADR-006-lockfree-spsc-ring-buffer.md"
+          )
+          ALL_OK=true
+          for adr in "${REQUIRED_ADRS[@]}"; do
+            if [ ! -s "$adr" ]; then
+              echo "ERROR: $adr is missing or empty"
+              ALL_OK=false
+            else
+              echo "OK: $adr ($(wc -l < "$adr") lines)"
+            fi
+          done
+          if [ "$ALL_OK" = false ]; then
+            exit 1
+          fi
+          echo "All 6 ADRs present and non-empty."
+
+  # ─────────────────────────────────────────────────────────────────────
+  # C++ Unit Tests: compile kronos_core + kronos_tests, run via ctest
+  # ─────────────────────────────────────────────────────────────────────
+  cpp-tests:
+    name: C++ Unit Tests (Catch2 / ctest)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++-13 ninja-build
+          sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-13 130
+          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-13 130
+
+      - name: Configure CMake
+        run: |
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER=g++-13 \
+            -DKRONOS_BUILD_TESTS=ON \
+            -DKRONOS_BUILD_BENCHMARKS=OFF
+
+      - name: Build
+        run: cmake --build build --target kronos_tests -j$(nproc)
+
+      - name: Run C++ tests
+        run: |
+          cd build
+          ctest --output-on-failure --test-dir core -j$(nproc)
+
+  # ─────────────────────────────────────────────────────────────────────
+  # Cython Bridge Build: compile _cython_bridge.pyx against C++ kernel
+  # ─────────────────────────────────────────────────────────────────────
+  cython-build:
+    name: Cython Bridge Compilation
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-13 g++-13 python3.12-dev cython3
+          sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-13 130
+          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-13 130
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: pip install cython numpy setuptools
+
+      - name: Build Cython bridge
+        run: |
+          cd research/kronos_py/bridge
+          python setup.py build_ext --inplace
+
+      - name: Assert .so file exists
+        run: |
+          SO_FILE=$(find research/kronos_py/bridge -name '_cython_bridge*.so' | head -1)
+          if [ -z "$SO_FILE" ]; then
+            echo "ERROR: _cython_bridge*.so not found after build"
+            exit 1
+          fi
+          echo "Found: $SO_FILE"
+
+      - name: Verify bridge import
+        run: |
+          cd research/kronos_py/bridge
+          python -c "from _cython_bridge import KronosBook; print('Bridge import OK')"
+
+  # ─────────────────────────────────────────────────────────────────────
+  # Integration Tests: full pipeline crossing C++/Python boundary
+  # ─────────────────────────────────────────────────────────────────────
+  integration-tests:
+    name: Integration Tests (C++/Python boundary)
+    needs: [cython-build]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-13 g++-13 python3.12-dev cython3
+          sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-13 130
+          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-13 130
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: pip install cython numpy pandas scipy statsmodels scikit-learn pytest setuptools
+
+      - name: Build Cython bridge
+        run: |
+          cd research/kronos_py/bridge
+          python setup.py build_ext --inplace
+
+      - name: Run integration tests
+        run: |
+          PYTHONPATH=. pytest tests/integration/test_full_pipeline.py -v --tb=long -m "not requires_infra"
+
+
+  # ─────────────────────────────────────────────────────────────────────
+  # Latency Benchmark (placeholder — runs on bare-metal self-hosted runner)
+  # ─────────────────────────────────────────────────────────────────────
+  latency-benchmark:
+    name: Latency Regression Benchmark
+    runs-on: [self-hosted, bare-metal]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Placeholder benchmark
+        run: |
+          echo "============================================="
+          echo "  Kronos Latency Benchmark — Phase 0 Stub"
+          echo "============================================="
+          echo "Benchmark suite will be implemented in Phase 1."
+          echo "This job validates that the bare-metal runner"
+          echo "is reachable and the workflow structure is correct."
+          echo ""
+          echo "Runner: $(hostname)"
+          echo "Kernel: $(uname -r)"
+          echo "CPU:    $(lscpu | grep 'Model name' | sed 's/.*: //')"
+          echo "============================================="

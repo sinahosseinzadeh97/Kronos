@@ -1,0 +1,50 @@
+// orders.fbs — Order lifecycle contracts: new orders, acks, cancels.
+//
+// ALL prices are int64 (price × 10^8). No float/double anywhere.
+// ALL timestamps are uint64 nanoseconds since Unix epoch.
+
+include "common.fbs";
+
+namespace kronos.schema.orders;
+
+file_identifier "ORDR";
+
+/// A new order request sent to the execution kernel.
+table Order {
+    schema_version:  uint16 = 1;
+    order_id:        uint64;          // Internally-assigned unique order ID
+    client_order_id: string;          // Client-facing order ID (for reconciliation)
+    instrument:      kronos.schema.InstrumentId;
+    side:            kronos.schema.Side;
+    order_type:      kronos.schema.OrderType;
+    time_in_force:   kronos.schema.TimeInForce;
+    price:           int64;           // Limit price (price × 10^8); 0 for market orders
+    quantity:        int64;           // Order quantity (quantity × 10^8)
+    stop_price:      int64;           // Stop trigger price (price × 10^8); 0 if N/A
+    timestamp_ns:    uint64;          // Order creation timestamp, nanos since epoch
+    strategy_id:     uint32;          // Owning strategy identifier
+}
+
+/// Acknowledgment from the exchange/matching engine.
+table OrderAck {
+    schema_version:     uint16 = 1;
+    order_id:           uint64;       // Internal order ID
+    exchange_order_id:  string;       // Exchange-assigned order ID
+    instrument:         kronos.schema.InstrumentId;
+    status:             kronos.schema.OrderStatus;
+    timestamp_ns:       uint64;       // Exchange ack timestamp, nanos since epoch
+    receive_ns:         uint64;       // Local receive timestamp, nanos since epoch
+    reject_reason:      string;       // Non-empty only if status == Rejected
+}
+
+/// Order cancellation request.
+table OrderCancel {
+    schema_version:     uint16 = 1;
+    order_id:           uint64;       // Internal order ID to cancel
+    exchange_order_id:  string;       // Exchange order ID (if known)
+    instrument:         kronos.schema.InstrumentId;
+    timestamp_ns:       uint64;       // Cancel request timestamp, nanos since epoch
+    strategy_id:        uint32;       // Owning strategy identifier
+}
+
+root_type Order;

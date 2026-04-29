@@ -1,0 +1,198 @@
+# alerting_rules.yml — Prometheus alerting rules for Project Kronos.
+#
+# All 4 runbooks are covered:
+#   RB-001: Kill switch events              (CRITICAL)
+#   RB-002: Sequence gap detection          (WARNING)
+#   RB-003: Drawdown circuit breaker breach (CRITICAL)
+#   RB-004: Fill rate vs model divergence   (WARNING)
+#
+# Metric definitions: infra/monitoring/prometheus/kronos_metrics.yml
+# Runbooks: infra/alerts/runbooks/
+
+---
+
+groups:
+  # ===========================================================================
+  # GROUP: Kill Switch
+  # Runbook: RB-001-kill-switch.md
+  # Metric: kronos_kill_switch_status
+  # ===========================================================================
+  - name: kronos.kill_switch
+    rules:
+
+      # CRITICAL: Kill switch is ACTIVE.
+      # This fires immediately when kronos_kill_switch_status == 1.
+      # For = 0s — no for clause — fire instantly to ensure minimum latency.
+      - alert: KronosKillSwitchActive
+        expr: kronos_kill_switch_status == 1
+        for: 0s
+        labels:
+          severity: critical
+          team: trading
+          runbook: RB-001
+        annotations:
+          summary: "CRITICAL — Kronos kill switch is ACTIVE. All orders blocked."
+          description: |
+            The kill switch (Redis key 'kronos:kill_switch') is set to 1.
+            No new orders will be sent by any running Kronos kernel.
+            Metric: kronos_kill_switch_status
+            Runbook: infra/alerts/runbooks/RB-001-kill-switch.md
+          runbook_url: "file://infra/alerts/runbooks/RB-001-kill-switch.md"
+
+      # WARNING: Kill switch was just cleared (transition from 1 → 0).
+      # Helps operators confirm trading has resumed after manual intervention.
+      - alert: KronosKillSwitchCleared
+        expr: kronos_kill_switch_status == 0
+        for: 0s
+        labels:
+          severity: warning
+          team: trading
+          runbook: RB-001
+        annotations:
+          summary: "INFO — Kronos kill switch CLEARED. Trading re-enabled."
+          description: |
+            The kill switch (Redis key 'kronos:kill_switch') has been cleared (0).
+            Verify this was an intentional action before resuming full allocation.
+            Metric: kronos_kill_switch_status
+            Runbook: infra/alerts/runbooks/RB-001-kill-switch.md
+          runbook_url: "file://infra/alerts/runbooks/RB-001-kill-switch.md"
+
+  # ===========================================================================
+  # GROUP: Sequence Gaps
+  # Runbook: RB-002-sequence-gap.md
+  # Metric: kronos_sequence_gap_count
+  # ===========================================================================
+  - name: kronos.sequence_gaps
+    rules:
+
+      # WARNING: Any sequence gap detected in the past 30 seconds.
+      # A non-zero rate indicates missed ticks on the UDP feed.
+      - alert: KronosSequenceGapDetected
+        expr: rate(kronos_sequence_gap_count[30s]) > 0
+        for: 30s
+        labels:
+          severity: warning
+          team: trading
+          runbook: RB-002
+        annotations:
+          summary: "WARNING — Sequence gap(s) detected on {{ $labels.venue_id }} feed."
+          description: |
+            Market data sequence gaps detected: {{ $value | humanize }} gaps/sec
+            on venue={{ $labels.venue_id }}, feed={{ $labels.feed_id }}.
+            Gaps indicate missed UDP packets. Tick recovery or snapshot refresh required.
+            Metric: kronos_sequence_gap_count
+            Runbook: infra/alerts/runbooks/RB-002-sequence-gap.md
+          runbook_url: "file://infra/alerts/runbooks/RB-002-sequence-gap.md"
+
+      # CRITICAL: Sustained high gap rate (> 10/min for 60 seconds).
+      # Sustained gaps = potential stale book = must halt affected instruments.
+      - alert: KronosSequenceGapSustained
+        expr: rate(kronos_sequence_gap_count[60s]) > 0.166
+        for: 60s
+        labels:
+          severity: critical
+          team: trading
+          runbook: RB-002
+        annotations:
+          summary: "CRITICAL — Sustained sequence gaps on {{ $labels.venue_id }}. Book may be stale."
+          description: |
+            Gap rate > 10/min sustained for 60s on venue={{ $labels.venue_id }}.
+            Order book integrity cannot be guaranteed. Consider kill switch.
+            Metric: kronos_sequence_gap_count
+            Runbook: infra/alerts/runbooks/RB-002-sequence-gap.md
+          runbook_url: "file://infra/alerts/runbooks/RB-002-sequence-gap.md"
+
+  # ===========================================================================
+  # GROUP: Drawdown Circuit Breaker
+  # Runbook: RB-003-drawdown-breach.md
+  # Metric: kronos_drawdown_pct
+  # ===========================================================================
+  - name: kronos.drawdown
+    rules:
+
+      # WARNING: Drawdown approaching limit (>= 10% of capital).
+      - alert: KronosDrawdownWarning
+        expr: kronos_drawdown_pct >= 10
+        for: 60s
+        labels:
+          severity: warning
+          team: trading
+          runbook: RB-003
+        annotations:
+          summary: "WARNING — Strategy {{ $labels.strategy_id }} drawdown at {{ $value | humanizePercentage }}."
+          description: |
+            Intraday drawdown for strategy={{ $labels.strategy_id }} is {{ $value }}%,
+            approaching the 15% circuit breaker threshold.
+            Pre-trade risk checker (drawdown_circuit_breaker) will automatically block
+            orders if 15% is reached.
+            Metric: kronos_drawdown_pct
+            Runbook: infra/alerts/runbooks/RB-003-drawdown-breach.md
+          runbook_url: "file://infra/alerts/runbooks/RB-003-drawdown-breach.md"
+
+      # CRITICAL: Drawdown circuit breaker triggered (>= 15%).
+      # PreTradeRiskChecker.drawdown_circuit_breaker() is blocking orders.
+      - alert: KronosDrawdownCircuitBreakerTripped
+        expr: kronos_drawdown_pct >= 15
+        for: 0s
+        labels:
+          severity: critical
+          team: trading
+          runbook: RB-003
+        annotations:
+          summary: "CRITICAL — Strategy {{ $labels.strategy_id }} DRAWDOWN CIRCUIT BREAKER TRIPPED at {{ $value | humanizePercentage }}."
+          description: |
+            CIRCUIT BREAKER ACTIVE: Strategy={{ $labels.strategy_id }}
+            Drawdown = {{ $value }}% (threshold: 15%).
+            PreTradeRiskChecker.drawdown_circuit_breaker() is returning FAILED.
+            New orders from this strategy are BLOCKED.
+            Metric: kronos_drawdown_pct
+            Runbook: infra/alerts/runbooks/RB-003-drawdown-breach.md
+          runbook_url: "file://infra/alerts/runbooks/RB-003-drawdown-breach.md"
+
+  # ===========================================================================
+  # GROUP: Fill Rate Divergence
+  # Runbook: RB-004-fill-divergence.md
+  # Metrics: kronos_fill_rate_actual, kronos_fill_rate_expected
+  # ===========================================================================
+  - name: kronos.fill_divergence
+    rules:
+
+      # WARNING: Fill rate divergence > 20% between actual and model.
+      # May indicate: stale queue position model, venue-side change,
+      # or strategy being adversely selected.
+      - alert: KronosFillRateDivergence
+        expr: abs(kronos_fill_rate_actual - kronos_fill_rate_expected) > 0.20
+        for: 300s
+        labels:
+          severity: warning
+          team: trading
+          runbook: RB-004
+        annotations:
+          summary: "WARNING — Fill rate divergence > 20% for strategy={{ $labels.strategy_id }}."
+          description: |
+            Fill rate divergence for strategy={{ $labels.strategy_id }}, venue={{ $labels.venue_id }}:
+              Actual:   {{ with query "kronos_fill_rate_actual{strategy_id='$labels.strategy_id'}" }}{{ . | first | value | humanizePercentage }}{{ end }}
+              Expected: {{ with query "kronos_fill_rate_expected{strategy_id='$labels.strategy_id'}" }}{{ . | first | value | humanizePercentage }}{{ end }}
+              Delta:    {{ $value | humanizePercentage }}
+            Threshold: 20%. Sustained for 5 minutes.
+            Metrics: kronos_fill_rate_actual, kronos_fill_rate_expected
+            Runbook: infra/alerts/runbooks/RB-004-fill-divergence.md
+          runbook_url: "file://infra/alerts/runbooks/RB-004-fill-divergence.md"
+
+      # CRITICAL: Persistent fill divergence > 40% (major model failure).
+      - alert: KronosFillRateDivergenceCritical
+        expr: abs(kronos_fill_rate_actual - kronos_fill_rate_expected) > 0.40
+        for: 120s
+        labels:
+          severity: critical
+          team: trading
+          runbook: RB-004
+        annotations:
+          summary: "CRITICAL — Fill rate divergence > 40% for strategy={{ $labels.strategy_id }}. Model failure suspected."
+          description: |
+            Fill rate divergence > 40% for strategy={{ $labels.strategy_id }}.
+            This level of divergence indicates a fundamental model failure.
+            Consider suspending strategy and activating kill switch.
+            Metrics: kronos_fill_rate_actual, kronos_fill_rate_expected
+            Runbook: infra/alerts/runbooks/RB-004-fill-divergence.md
+          runbook_url: "file://infra/alerts/runbooks/RB-004-fill-divergence.md"

@@ -1,0 +1,44 @@
+// risk.fbs — Risk management contracts: limits, position snapshots.
+//
+// ALL monetary values are int64 (value × 10^8). No float/double anywhere.
+// ALL timestamps are uint64 nanoseconds since Unix epoch.
+
+include "common.fbs";
+
+namespace kronos.schema.risk;
+
+file_identifier "RISK";
+
+/// Pre-trade and portfolio-level risk limits.
+table RiskLimits {
+    schema_version:         uint16 = 1;
+    strategy_id:            uint32;           // Strategy these limits apply to (0 = global)
+    instrument:             kronos.schema.InstrumentId;
+    max_order_size:         int64;            // Max single order quantity (qty × 10^8)
+    max_position_size:      int64;            // Max net position (qty × 10^8)
+    max_notional:           int64;            // Max notional exposure (currency × 10^8)
+    max_loss_daily:         int64;            // Max daily loss threshold (currency × 10^8)
+    max_orders_per_second:  int32;            // Rate limit: orders per second
+    max_open_orders:        int32;            // Max concurrent open orders
+    enabled:                bool;             // Whether these limits are active
+    timestamp_ns:           uint64;           // Last update timestamp, nanos since epoch
+}
+
+/// Real-time position snapshot for a single instrument.
+table PositionSnapshot {
+    schema_version:         uint16 = 1;
+    strategy_id:            uint32;           // Owning strategy
+    instrument:             kronos.schema.InstrumentId;
+    side:                   kronos.schema.Side;
+    quantity:               int64;            // Current position size (qty × 10^8)
+    avg_entry_price:        int64;            // Volume-weighted avg entry (price × 10^8)
+    mark_price:             int64;            // Current mark / mid price (price × 10^8)
+    unrealized_pnl:         int64;            // Unrealized P&L (currency × 10^8)
+    realized_pnl:           int64;            // Realized P&L today (currency × 10^8)
+    notional:               int64;            // Current notional (currency × 10^8)
+    open_order_count:       int32;            // Number of open orders
+    _padding:               int32;            // Alignment padding
+    timestamp_ns:           uint64;           // Snapshot timestamp, nanos since epoch
+}
+
+root_type RiskLimits;

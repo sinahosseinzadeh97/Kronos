@@ -1,0 +1,192 @@
+# kronos_metrics.yml — Prometheus metric definitions for Project Kronos.
+#
+# This file defines all Kronos-specific metric descriptors.
+# Import via prometheus.yml scrape_configs or a recording rules file.
+#
+# Metric naming convention:
+#   kronos_<subsystem>_<measurement>_<unit>
+#
+# All alerting rules reference metrics defined here.
+# See: infra/alerts/alerting_rules.yml
+
+---
+
+# =============================================================================
+# ORDER BOOK METRICS
+# =============================================================================
+
+# kronos_order_book_update_ns
+#   Type: histogram
+#   Description: Time (nanoseconds) to apply a single order book update,
+#                from UDP packet receipt to book mutation complete.
+#   Buckets: 10, 25, 50, 100, 500 ns — designed for sub-microsecond tracking.
+#   Labels: venue_id, instrument_id
+#
+#   Alert: >P99 500 ns → WARNING (latency degradation)
+#
+kronos_order_book_update_ns:
+  type: histogram
+  help: "Nanoseconds to apply one order book update (UDP receipt → book mutation)"
+  labels:
+    - venue_id
+    - instrument_id
+  buckets: [10, 25, 50, 100, 500]
+
+# =============================================================================
+# FILL RATE METRICS
+# =============================================================================
+
+# kronos_fill_rate_actual
+#   Type: gauge
+#   Description: Actual fill rate observed in the last evaluation window.
+#                Value range [0.0, 1.0]. Computed from fills / orders sent.
+#   Labels: strategy_id, venue_id
+#
+kronos_fill_rate_actual:
+  type: gauge
+  help: "Actual fill rate observed [0.0, 1.0] (fills / orders sent, 5m window)"
+  labels:
+    - strategy_id
+    - venue_id
+
+# kronos_fill_rate_expected
+#   Type: gauge
+#   Description: Expected fill rate from the queue-position model (Phase 4
+#                fill simulator). Used to detect model divergence.
+#   Labels: strategy_id, venue_id
+#
+#   Alert: abs(actual - expected) > 0.20 → WARNING (RB-004)
+#
+kronos_fill_rate_expected:
+  type: gauge
+  help: "Model-expected fill rate [0.0, 1.0] from queue position estimator"
+  labels:
+    - strategy_id
+    - venue_id
+
+# =============================================================================
+# DRAWDOWN METRICS
+# =============================================================================
+
+# kronos_drawdown_pct
+#   Type: gauge
+#   Description: Intraday drawdown as a percentage of starting capital,
+#                per strategy. Positive value = loss (convention: magnitude).
+#                Reset at market open each day.
+#   Labels: strategy_id
+#
+#   Alert: >= 15% → CRITICAL (RB-003, circuit breaker trip)
+#
+kronos_drawdown_pct:
+  type: gauge
+  help: "Intraday drawdown % of starting capital per strategy (0 = no loss, 15+ = critical)"
+  labels:
+    - strategy_id
+
+# =============================================================================
+# RISK CONTROL METRICS
+# =============================================================================
+
+# kronos_kill_switch_status
+#   Type: gauge
+#   Description: Kill switch state. 1 = active (all orders blocked).
+#                0 = clear (trading enabled).
+#                Sourced from Redis key 'kronos:kill_switch'.
+#   No labels (system-wide).
+#
+#   Alert: == 1 → CRITICAL (RB-001)
+#
+kronos_kill_switch_status:
+  type: gauge
+  help: "Kill switch state: 1=ACTIVE (orders blocked), 0=CLEAR (trading enabled)"
+  labels: []
+
+# kronos_risk_check_failures_total
+#   Type: counter
+#   Description: Total number of pre-trade risk check failures, by reason code.
+#   Labels:
+#     reason_code: POSITION_LIMIT | NOTIONAL_LIMIT | PRICE_SANITY |
+#                  KILL_SWITCH | DRAWDOWN_BREACH | SELF_TRADE
+#     strategy_id: strategy that triggered the failure
+#
+kronos_risk_check_failures_total:
+  type: counter
+  help: "Total pre-trade risk check failures by reason code and strategy"
+  labels:
+    - reason_code
+    - strategy_id
+
+# =============================================================================
+# FEED INTEGRITY METRICS
+# =============================================================================
+
+# kronos_sequence_gap_count
+#   Type: counter
+#   Description: Total number of detected sequence gaps in the market data feed.
+#                Incremented whenever a gap is detected in the UDP sequence number.
+#                A gap may indicate missed ticks, requiring recovery or snapshot.
+#   Labels: venue_id, feed_id
+#
+#   Alert: rate > 0 for 30s → WARNING (RB-002)
+#
+kronos_sequence_gap_count:
+  type: counter
+  help: "Total sequence gaps detected in market data feed (missed ticks)"
+  labels:
+    - venue_id
+    - feed_id
+
+# =============================================================================
+# POSITION METRICS (supporting dashboard panels)
+# =============================================================================
+
+# kronos_position_qty
+#   Type: gauge
+#   Description: Current net position quantity (× 10^8 units).
+#   Labels: instrument_id, instrument, strategy_id
+#
+kronos_position_qty:
+  type: gauge
+  help: "Current net position quantity (× 10^8 scale) per instrument and strategy"
+  labels:
+    - instrument_id
+    - instrument
+    - strategy_id
+
+# kronos_position_utilization_pct
+#   Type: gauge
+#   Description: Position size as fraction of position limit [0.0, 1.0].
+#   Labels: instrument, strategy_id
+#
+kronos_position_utilization_pct:
+  type: gauge
+  help: "Current position as fraction of limit [0.0, 1.0]"
+  labels:
+    - instrument
+    - strategy_id
+
+# kronos_notional_utilization_pct
+#   Type: gauge
+#   Description: Current order notional as fraction of notional limit [0.0, 1.0].
+#   Labels: strategy_id
+#
+kronos_notional_utilization_pct:
+  type: gauge
+  help: "Current notional as fraction of notional limit [0.0, 1.0]"
+  labels:
+    - strategy_id
+
+# =============================================================================
+# REGIME METRIC (supporting dashboard)
+# =============================================================================
+
+# kronos_regime_state
+#   Type: gauge
+#   Description: Current market regime as integer code.
+#                Sourced from Redis key 'kronos:regime:current' (Phase 3).
+#   Values: 0=UNKNOWN, 1=TRENDING, 2=MEAN_REVERTING, 3=HIGH_VOL, 4=CRISIS
+#
+kronos_regime_state:
+  type: gauge
+  help: "Current market regime: 0=UNKNOWN, 1=TRENDING, 2=MEAN_REV, 3=HIGH_VOL, 4=CRISIS"
+  labels: []

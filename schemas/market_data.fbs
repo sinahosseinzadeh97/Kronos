@@ -1,0 +1,46 @@
+// market_data.fbs — Market data contracts: ticks, order book levels, snapshots.
+//
+// ALL prices are int64 (price × 10^8). No float/double anywhere.
+// ALL timestamps are uint64 nanoseconds since Unix epoch.
+
+include "common.fbs";
+
+namespace kronos.schema.market_data;
+
+file_identifier "MKDT";
+
+/// A single price update (trade or quote change).
+table Tick {
+    schema_version:  uint16 = 1;
+    instrument:      kronos.schema.InstrumentId;
+    timestamp_ns:    uint64;          // Exchange timestamp, nanos since epoch
+    receive_ns:      uint64;          // Local receive timestamp, nanos since epoch
+    bid_price:       int64;           // Best bid (price × 10^8)
+    ask_price:       int64;           // Best ask (price × 10^8)
+    bid_size:        int64;           // Best bid size (quantity × 10^8)
+    ask_size:        int64;           // Best ask size (quantity × 10^8)
+    last_price:      int64;           // Last trade price (price × 10^8)
+    last_size:       int64;           // Last trade size (quantity × 10^8)
+    sequence_num:    uint64;          // Exchange sequence number for gap detection
+}
+
+/// A single level in an L2 order book.
+struct L2Level {
+    price:    int64;                  // Price × 10^8
+    size:     int64;                  // Quantity × 10^8
+    count:    int32;                  // Number of orders at this level
+    _padding: int32;                  // Alignment padding
+}
+
+/// Full L2 order book snapshot.
+table BookSnapshot {
+    schema_version:  uint16 = 1;
+    instrument:      kronos.schema.InstrumentId;
+    timestamp_ns:    uint64;          // Exchange timestamp, nanos since epoch
+    receive_ns:      uint64;          // Local receive timestamp, nanos since epoch
+    sequence_num:    uint64;          // Exchange sequence number
+    bids:            [L2Level];       // Bid side, sorted best (highest) first
+    asks:            [L2Level];       // Ask side, sorted best (lowest) first
+}
+
+root_type Tick;

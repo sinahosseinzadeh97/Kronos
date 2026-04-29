@@ -1,0 +1,65 @@
+// common.fbs — Shared enumerations and types for Kronos data contracts.
+//
+// This file is included by all other schema files.
+// It defines the canonical enums and small structs reused across domains.
+
+namespace kronos.schema;
+
+/// Side of an order or trade.
+enum Side : byte {
+    Buy = 0,
+    Sell = 1
+}
+
+/// Time-in-force for an order.
+enum TimeInForce : byte {
+    GTC = 0,       // Good-til-cancelled
+    IOC = 1,       // Immediate-or-cancel
+    FOK = 2,       // Fill-or-kill
+    DAY = 3,       // Day order
+    GTD = 4        // Good-til-date
+}
+
+/// Order type.
+enum OrderType : byte {
+    Limit = 0,
+    Market = 1,
+    StopLimit = 2,
+    StopMarket = 3
+}
+
+/// Instrument type.
+enum InstrumentType : byte {
+    Spot = 0,
+    Future = 1,
+    Perpetual = 2,
+    Option = 3
+}
+
+/// Current state of an order in its lifecycle.
+enum OrderStatus : byte {
+    Pending = 0,
+    Accepted = 1,
+    PartiallyFilled = 2,
+    Filled = 3,
+    Cancelled = 4,
+    Rejected = 5,
+    Expired = 6
+}
+
+/// Market regime classification.
+enum RegimeType : byte {
+    Trending = 0,
+    MeanReverting = 1,
+    HighVolatility = 2,
+    LowVolatility = 3,
+    Unknown = 4
+}
+
+/// Instrument identifier — fixed-size for zero-copy embedding in tables.
+/// exchange: 4-char MIC code (e.g., "XNAS"), padded with null bytes.
+/// symbol:  16-char symbol (e.g., "AAPL"), padded with null bytes.
+struct InstrumentId {
+    exchange: [byte:4];
+    symbol:   [byte:16];
+}

@@ -1,0 +1,39 @@
+// signals.fbs — Signal and regime detection contracts.
+//
+// ALL values are int64 scaled integers. No float/double anywhere.
+// ALL timestamps are uint64 nanoseconds since Unix epoch.
+
+include "common.fbs";
+
+namespace kronos.schema.signals;
+
+file_identifier "SGNL";
+
+/// A signal event emitted by a research strategy or factor model.
+table SignalEvent {
+    schema_version:     uint16 = 1;
+    signal_id:          uint64;       // Unique signal identifier
+    strategy_id:        uint32;       // Emitting strategy identifier
+    instrument:         kronos.schema.InstrumentId;
+    side:               kronos.schema.Side;
+    strength:           int64;        // Signal strength scaled × 10^8 (range: -1e8 to +1e8)
+    target_price:       int64;        // Target price (price × 10^8); 0 if not applicable
+    urgency:            int32;        // Urgency score (0 = low, 100 = immediate)
+    ttl_ns:             uint64;       // Time-to-live: signal expires after this duration (nanos)
+    timestamp_ns:       uint64;       // Signal generation timestamp, nanos since epoch
+    metadata:           string;       // Opaque JSON string for strategy-specific context
+}
+
+/// Market regime state classification.
+table RegimeState {
+    schema_version:     uint16 = 1;
+    instrument:         kronos.schema.InstrumentId;
+    regime:             kronos.schema.RegimeType;
+    confidence_bps:     int32;        // Confidence in basis points (0-10000)
+    volatility_ann:     int64;        // Annualized volatility × 10^8
+    trend_slope:        int64;        // Trend slope × 10^8 (positive = uptrend)
+    lookback_ns:        uint64;       // Lookback window used for classification (nanos)
+    timestamp_ns:       uint64;       // Classification timestamp, nanos since epoch
+}
+
+root_type SignalEvent;
